@@ -1,149 +1,44 @@
-<!doctype html>
-<html lang="es">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Catalogador en vivo</title>
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Analizador de pares</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
-:root{--f:#0a0d12;--h:#121821;--l:#253040;--t:#eef2f7;--s:#8b98aa;--g:#2fe07a;--p:#ff5263;--n:#ff7a1a;color-scheme:dark}
-*{box-sizing:border-box}body{margin:0;background:var(--f);color:var(--t);font:15px/1.4 system-ui,sans-serif}
-main{max-width:1100px;margin:auto;padding:16px}
-h1{margin:0;color:var(--n);font-style:italic}
-.barra{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
-select,label,input[type=password],button{background:var(--h);border:1px solid var(--l);color:var(--t);border-radius:8px;padding:9px;font:inherit}
-#estado{color:var(--s);margin:0}
-#rejilla{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}
-article{background:var(--h);border:1px solid var(--l);border-radius:12px;padding:14px}
-h2{margin:0;font-size:1.2rem}
-.res{display:flex;justify-content:space-between;align-items:center;margin:10px 0}
-.pct{font-size:2.3rem;font-weight:800}
-.tira{display:grid;grid-template-columns:repeat(10,1fr);gap:4px}
-.tira i{font-style:normal;font-size:12px;text-align:center;border-radius:4px;padding:4px 0;border:1px solid}
-.G{color:var(--g)}.P{color:var(--p)}.E{color:var(--s)}
-.ahora{margin-top:10px;font-weight:700;min-height:1.4em}
-small{color:var(--s)}
-</style>
-</head>
-<body>
-<main>
-<h1>Catalogador en vivo</h1>
-<p id="estado" role="status">Escribe tu clave para empezar.</p>
-<div class="barra">
-<input id="clave" type="password" placeholder="Tu API key de Twelve Data" aria-label="API key de Twelve Data">
-<button id="guardar">Guardar clave y conectar</button>
-</div>
-<div class="barra" id="pares"></div>
-<p id="consumo"></p>
-<div class="barra">
-<select id="gran" aria-label="Temporalidad"><option value="300">Velas de 5 minutos</option><option value="60">Velas de 1 minuto</option></select>
-<select id="mg" aria-label="Martingalas"><option value="0">0 martingalas</option><option value="1">1 martingala</option><option value="2">2 martingalas</option></select>
-<label><input type="checkbox" id="tend"> Solo con tendencia (EMA 50)</label>
-</div>
-<div id="rejilla"></div>
-<p><small>Datos de Twelve Data. No son los precios de IQ Option ni de Pocket Option, y no incluyen pares OTC. El resultado pasado no garantiza el siguiente.</small></p>
-</main>
+:root{--bg:#f2f5f7;--fg:#132a3a;--card:#fff;--line:#cbd6de;--up:#08765a;--down:#b3364a;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1c26;--fg:#e4eef4;--card:#182a37;--line:#33495a;--up:#4fd1a5;--down:#ff8795}}
+body{font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg);max-width:900px;margin:auto;padding:24px 16px}
+#drop{display:block;border:2px dashed var(--line);background:var(--card);padding:28px;text-align:center;cursor:pointer}
+.w{overflow-x:auto}table{width:100%;border-collapse:collapse;background:var(--card);font-variant-numeric:tabular-nums}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}th:first-child,td:first-child,td:last-child{text-align:left}
+.up{color:var(--up)}.down{color:var(--down)}select{margin:0 12px 8px 4px}#big{font-size:1.25rem}
+</style></head><body>
+<h1>Analizador de pares</h1>
+<label id="drop">Elige o arrastra tu archivo CSV o Excel<br><input type="file" id="f" accept=".csv,.txt,.xlsx,.xls"></label>
+<p id="msg" role="status">El archivo se procesa en tu navegador; no se sube a ningún servidor.</p>
+<div id="cols"></div><div id="out"></div>
 <script>
-const TODOS=['EUR/USD','GBP/USD','USD/JPY','BTC/USD','AUD/USD','USD/CAD','USD/CHF','EUR/JPY','GBP/JPY','EUR/GBP','ETH/USD','XAU/USD'];
-const $=id=>document.getElementById(id);
-const datos={},errores={};
-let ultimoPedido=0,ocupado=false,version=0,clave='',PARES=TODOS.slice(0,4);
-try{clave=localStorage.getItem('td-clave')||'';PARES=JSON.parse(localStorage.getItem('td-pares'))||PARES}catch(e){}
-const guarda=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
-const ciclo=g=>Math.floor((Date.now()/1000-8)/g);
-
-async function pedir(){
-  if(!clave||ocupado||!PARES.length)return;
-  const g=+$('gran').value,v=version,pares=[...PARES];
-  ocupado=true;ultimoPedido=ciclo(g);
-  try{
-    const url='https://api.twelvedata.com/time_series?'+new URLSearchParams({symbol:pares.join(','),interval:g===60?'1min':'5min',outputsize:600,timezone:'UTC',apikey:clave});
-    const j=await (await fetch(url)).json();
-    if(v!==version)return;
-    if(j.status==='error')throw new Error(j.message);
-    pares.forEach(p=>{
-      const r=pares.length===1?j:j[p];
-      if(r?.values){delete errores[p];datos[p]=r.values.map(x=>({t:Date.parse(x.datetime.replace(' ','T')+'Z')/1000,o:+x.open,h:+x.high,l:+x.low,c:+x.close})).reverse()}
-      else{errores[p]=r?.message||'Sin datos';delete datos[p]}
-    });
-    $('estado').dataset.error='';pinta();
-  }catch(e){$('estado').dataset.error='No se pudo actualizar: '+e.message}
-  finally{ocupado=false}
-}
-function reiniciar(){
-  version++;ultimoPedido=0;
-  for(const p in datos)delete datos[p];
-  for(const p in errores)delete errores[p];
-  pinta();consumo();
-}
-function consumo(){
-  const g=+$('gran').value,h=PARES.length?800/(PARES.length*3600/g):0;
-  $('consumo').textContent=`${PARES.length} de 8 pares. El plan gratis alcanza para unas ${h.toFixed(1)} horas de actualización al día.`;
-}
-const nombre=s=>s;
-
-// Lógica de tu script: 1 = CALL, -1 = PUT, 0 = sin señal
-function senal(k,i){
-  const v=k[i],a=k[i-1];
-  if(v.c!==a.o&&v.c>v.o&&v.c>a.h)return 1;
-  if(v.c!==a.o&&v.c<v.o&&v.c<a.l)return -1;
-  return 0;
-}
-function catalogar(todas,g,mg,conTend){
-  const k=todas.filter(v=>v.t+g<=Date.now()/1000);
-  const ema=[];k.forEach((v,i)=>ema[i]=i?ema[i-1]+(v.c-ema[i-1])*2/51:v.c);
-  const lista=[];let ahora=0;
-  for(let i=50;i<k.length;i++){
-    const d=senal(k,i);
-    if(!d||(conTend&&d*(k[i].c-ema[i])<=0))continue;
-    let r=null,paso=0;
-    for(;paso<=mg;paso++){
-      const x=k[i+1+paso];
-      if(!x)break;
-      const dif=(x.c-x.o)*d;
-      if(dif>0){r='G';break}
-      if(dif===0){r='E';break}
-      if(paso===mg)r='P';
-    }
-    if(r)lista.push({r,paso,hora:k[i].t});
-    if(i===k.length-1)ahora=d;
-  }
-  const u=lista.slice(-20),G=u.filter(x=>x.r==='G').length,P=u.filter(x=>x.r==='P').length;
-  const ult=k.at(-1);
-  return{u,G,P,ahora,pct:G+P?100*G/(G+P):0,alcista:ult.c>ema.at(-1),cerrado:Date.now()/1000-ult.t>g*4};
-}
-function pinta(){
-  const g=+$('gran').value,mg=+$('mg').value,t=$('tend').checked;
-  const res=PARES.filter(p=>datos[p]?.length>60).map(p=>({p,...catalogar(datos[p],g,mg,t)}))
-    .sort((a,b)=>a.cerrado-b.cerrado||(b.u.length===20)-(a.u.length===20)||b.pct-a.pct);
-  $('rejilla').innerHTML=res.map((d,n)=>`<article>
-  <h2>${n<3&&!d.cerrado?['🥇','🥈','🥉'][n]:''} ${nombre(d.p)}</h2>
-  <small class="${d.alcista?'G':'P'}">${d.alcista?'Tendencia alcista':'Tendencia bajista'}</small>
-  <div class="res"><span><b class="G">G: ${d.G}</b> &nbsp; <b class="P">P: ${d.P}</b></span><span class="pct ${d.pct>=60?'G':'P'}">${d.pct.toFixed(0)}%</span></div>
-  <small>Últimas ${d.u.length} señales (la más reciente al final)</small>
-  <div class="tira">${d.u.map(x=>`<i class="${x.r}" title="${new Date(x.hora*1000).toLocaleTimeString()}">${x.r==='G'?(x.paso?'G'+x.paso:'✓'):x.r==='P'?'✕':'='}</i>`).join('')}</div>
-  <div class="ahora ${d.ahora>0?'G':'P'}">${d.cerrado?'<small>Mercado cerrado o sin velas nuevas</small>':d.ahora?`Señal ahora: ${d.ahora>0?'CALL ▲':'PUT ▼'}`:''}</div>
-  </article>`).join('')+Object.entries(errores).map(([p,e])=>`<article><h2>${nombre(p)}</h2><small>No disponible: ${e.replace(/</g,'')}</small></article>`).join('');
-}
-$('pares').innerHTML=TODOS.map(p=>`<label><input type="checkbox" value="${p}" ${PARES.includes(p)?'checked':''}> ${p}</label>`).join('');
-$('pares').onchange=e=>{
-  const sel=[...$('pares').querySelectorAll('input:checked')].map(x=>x.value);
-  if(sel.length>8){e.target.checked=false;return}
-  PARES=sel;guarda('td-pares',JSON.stringify(sel));consumo();
-  $('estado').dataset.error='Pulsa "Guardar clave y conectar" para aplicar los pares.';
-  pinta();
-};
-$('clave').value=clave;
-$('guardar').onclick=()=>{clave=$('clave').value.trim();guarda('td-clave',clave);$('estado').dataset.error='';reiniciar();pedir()};
-$('gran').onchange=()=>{reiniciar();pedir()};
-$('mg').onchange=$('tend').onchange=pinta;
-setInterval(()=>{
-  const g=+$('gran').value;
-  if(!clave||document.hidden)return;
-  if(ciclo(g)>ultimoPedido&&!$('estado').dataset.error)pedir();
-  else if(ciclo(g)>ultimoPedido+1)pedir();
-  $('estado').textContent=$('estado').dataset.error||`En línea. Próxima actualización en ${Math.ceil(g-(Date.now()/1000-8)%g)} s`;
-},1000);
-consumo();pedir();
-</script>
-</body>
-</html>
+const $=i=>document.getElementById(i),F={pair:['Par',3,/^(par|pair|activo|asset)/i],open:['Apertura',1,/apertura|open|inicio/i],close:['Cierre',2,/cierre|close|fin/i],amt:['Monto',5,/monto|amount|importe|inversi/i],res:['Ganancia',6,/ganancia|profit|resultado|beneficio/i]};
+let rows=[],map={};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+const num=v=>typeof v=='number'?v:String(v??'').trim()===''?NaN:Number(String(v).replace(/[$\s]/g,'').replace(',','.'));
+function date(v){if(v instanceof Date)return v;const m=String(v??'').match(/(\d+)[./-](\d+)[./-](\d+)\s+(\d+):(\d+)(?::(\d+))?\s*([AP]M)?/i);if(!m)return null;let[,a,b,c,h,mi,s,ap]=m;h=+h;if(ap){h%=12;if(/pm/i.test(ap))h+=12}let y=+c,d=+a;if(a.length==4){y=+a;d=+c}else if(y<100)y+=2000;return new Date(y,b-1,d,h,+mi,+s||0)}
+async function load(file){try{
+ if(/\.(csv|txt)$/i.test(file.name)){const t=(await file.text()).replace(/^\uFEFF/,''),l=t.split(/\r?\n/).filter(x=>x.trim()),sep=[';','\t',','].find(s=>l[0].includes(s));rows=l.map(x=>x.split(sep).map(c=>c.replace(/^"|"$/g,'')))}
+ else{const wb=XLSX.read(await file.arrayBuffer(),{cellDates:true});rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,blankrows:false})}
+ const head=isNaN(num(rows[0][6]))&&rows[0].some(c=>Object.values(F).some(f=>f[2].test(c)))?rows.shift():null;
+ const n=Math.max(...rows.map(r=>r.length));
+ $('cols').innerHTML='<p>Revisa que las columnas sean correctas:</p>';
+ for(const k in F){const[label,def,re]=F[k];const found=head?head.findIndex(c=>re.test(c)):-1;map[k]=found>=0?found:def;
+  const s=document.createElement('select');for(let i=0;i<n;i++)s.add(new Option(head?.[i]||`Col. ${i+1} (${rows[0][i] instanceof Date?'fecha':rows[0][i]??''})`,i));s.value=map[k];s.onchange=()=>{map[k]=+s.value;show()};const la=document.createElement('label');la.append(label,s);$('cols').append(la)}
+ $('msg').textContent=file.name;show()
+}catch(e){$('out').innerHTML='';$('msg').textContent='No pude leer el archivo. Revisa que sea un CSV o Excel con una operación por fila.'}}
+function stats(a){let w=0,l=0,e=0,net=0,pay=0;for(const t of a){net+=t.res;if(t.res>0){w++;pay+=t.res/t.amt}else if(t.res<0)l++;else e++}return{n:a.length,w,l,e,net,wr:w+l?w/(w+l):0,pay:w?pay/w:0}}
+function prob(w,n,p){let t=Math.pow(1-p,n),s=0;for(let k=0;k<=n;k++){if(k>=w)s+=t;t*=(n-k)/(k+1)*p/(1-p)}return s}
+function table(title,ts,key,be,judge){const g={};ts.forEach(t=>(g[key(t)]??=[]).push(t));const list=Object.entries(g).map(([k,a])=>[k,stats(a)]).sort((a,b)=>b[1].net-a[1].net);
+ return`<h2>${title}</h2><div class="w"><table><tr><th>${title.split(' ')[1]}<th>Operaciones<th>G / P / E<th>Efectividad<th>Neto${judge?'<th>Lectura':''}</tr>`+list.map(([k,s])=>{const d=s.w+s.l,v=d<30?'Pocos datos':s.wr<=be?'No llevar a real':prob(s.w,d,be)<.05/list.length?'Prometedor: confirmar en demo':'Sin ventaja clara';
+ return`<tr><td>${esc(k)}<td>${s.n}<td>${s.w} / ${s.l} / ${s.e}<td>${(s.wr*100).toFixed(1)} %<td class="${s.net>0?'up':'down'}">${s.net.toFixed(2)}${judge?'<td>'+v:''}</tr>`}).join('')+'</table></div>'}
+function show(){const ts=rows.map(r=>{const o=date(r[map.open]),c=date(r[map.close]);return{pair:String(r[map.pair]??'').trim(),res:num(r[map.res]),amt:num(r[map.amt]),dur:o&&c?Math.round((c-o)/6e4)+' min':'Sin dato'}}).filter(t=>t.pair&&isFinite(t.res)&&t.amt>0);
+ if(!ts.length){$('out').innerHTML='<p>No hay operaciones válidas. Cambia las columnas de arriba.</p>';return}
+ const s=stats(ts),be=s.pay?1/(1+s.pay):1;
+ $('out').innerHTML=`<p id="big">${s.n} operaciones, efectividad <b>${(s.wr*100).toFixed(1)} %</b>, necesitas <b>${s.pay?(be*100).toFixed(1)+' %':'(sin ganadas para calcularlo)'}</b> para no perder. Neto: <b class="${s.net>0?'up':'down'}">${s.net.toFixed(2)}</b></p>`+table('Por par',ts,t=>t.pair,be,true)+table('Por duración',ts,t=>t.dur,be)+'<p>Resultados pasados no garantizan ganancias. Las opciones binarias son de muy alto riesgo.</p>'}
+$('f').onchange=e=>e.target.files[0]&&load(e.target.files[0]);
+$('drop').ondragover=e=>e.preventDefault();$('drop').ondrop=e=>{e.preventDefault();e.dataTransfer.files[0]&&load(e.dataTransfer.files[0])};
+</script></body></html>

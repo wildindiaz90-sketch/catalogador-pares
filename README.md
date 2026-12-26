@@ -1,12 +1,4 @@
-# Catalogador de pares
+# Analizador de pares
 
-Muestra la efectividad de cada par en las últimas 20 operaciones. Los datos se guardan solo en tu navegador.
-
-## Subir a GitHub
-1. Crea un repositorio nuevo llamado `catalogador-pares`.
-2. Usa "Add file > Upload files" y sube `index.html`, `render.yaml` y `README.md`.
-
-## Publicar en Render
-1. En Render: New > Static Site y conecta el repositorio.
-2. Build Command: vacío. Publish Directory: `.`
-3. Pulsa Create Static Site.
+Sitio estático: carga un CSV o Excel y calcula la efectividad por par y duración.
+Render: Static Site, Publish directory `.`, sin comando de compilación.
