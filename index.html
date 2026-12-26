@@ -10,7 +10,7 @@
 main{max-width:1100px;margin:auto;padding:16px}
 h1{margin:0;color:var(--n);font-style:italic}
 .barra{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
-select,label{background:var(--h);border:1px solid var(--l);color:var(--t);border-radius:8px;padding:9px;font:inherit}
+select,label,input[type=password],button{background:var(--h);border:1px solid var(--l);color:var(--t);border-radius:8px;padding:9px;font:inherit}
 #estado{color:var(--s);margin:0}
 #rejilla{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}
 article{background:var(--h);border:1px solid var(--l);border-radius:12px;padding:14px}
@@ -27,42 +27,59 @@ small{color:var(--s)}
 <body>
 <main>
 <h1>Catalogador en vivo</h1>
-<p id="estado" role="status">Conectando…</p>
+<p id="estado" role="status">Escribe tu clave para empezar.</p>
 <div class="barra">
-<select id="gran" aria-label="Temporalidad"><option value="60">Velas de 1 minuto</option><option value="300">Velas de 5 minutos</option></select>
+<input id="clave" type="password" placeholder="Tu API key de Twelve Data" aria-label="API key de Twelve Data">
+<button id="guardar">Guardar clave y conectar</button>
+</div>
+<div class="barra" id="pares"></div>
+<p id="consumo"></p>
+<div class="barra">
+<select id="gran" aria-label="Temporalidad"><option value="300">Velas de 5 minutos</option><option value="60">Velas de 1 minuto</option></select>
 <select id="mg" aria-label="Martingalas"><option value="0">0 martingalas</option><option value="1">1 martingala</option><option value="2">2 martingalas</option></select>
 <label><input type="checkbox" id="tend"> Solo con tendencia (EMA 50)</label>
 </div>
 <div id="rejilla"></div>
-<p><small>Datos de Deriv. No son los precios de IQ Option ni de Pocket Option, y no incluyen pares OTC. El resultado pasado no garantiza el siguiente.</small></p>
+<p><small>Datos de Twelve Data. No son los precios de IQ Option ni de Pocket Option, y no incluyen pares OTC. El resultado pasado no garantiza el siguiente.</small></p>
 </main>
 <script>
-const PARES=['frxEURUSD','frxGBPUSD','frxUSDJPY','frxAUDUSD','frxUSDCAD','frxUSDCHF','frxEURJPY','frxGBPJPY','frxEURGBP','frxXAUUSD','cryBTCUSD','cryETHUSD'];
-const URL_WS='wss://api.derivws.com/trading/v1/options/ws/public';
+const TODOS=['EUR/USD','GBP/USD','USD/JPY','BTC/USD','AUD/USD','USD/CAD','USD/CHF','EUR/JPY','GBP/JPY','EUR/GBP','ETH/USD','XAU/USD'];
 const $=id=>document.getElementById(id);
 const datos={},errores={};
-let ws,ultimoPedido=0;
-const nombre=s=>s.slice(3,6)+'/'+s.slice(6);
+let ultimoPedido=0,ocupado=false,version=0,clave='',PARES=TODOS.slice(0,4);
+try{clave=localStorage.getItem('td-clave')||'';PARES=JSON.parse(localStorage.getItem('td-pares'))||PARES}catch(e){}
+const guarda=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const ciclo=g=>Math.floor((Date.now()/1000-8)/g);
 
-function pedir(){
-  if(!ws||ws.readyState!==1)return;
-  const g=+$('gran').value;
-  PARES.forEach((s,i)=>ws.send(JSON.stringify({ticks_history:s,end:'latest',count:600,style:'candles',granularity:g,req_id:g*100+i})));
-  ultimoPedido=Math.floor((Date.now()/1000-3)/g);
+async function pedir(){
+  if(!clave||ocupado||!PARES.length)return;
+  const g=+$('gran').value,v=version,pares=[...PARES];
+  ocupado=true;ultimoPedido=ciclo(g);
+  try{
+    const url='https://api.twelvedata.com/time_series?'+new URLSearchParams({symbol:pares.join(','),interval:g===60?'1min':'5min',outputsize:600,timezone:'UTC',apikey:clave});
+    const j=await (await fetch(url)).json();
+    if(v!==version)return;
+    if(j.status==='error')throw new Error(j.message);
+    pares.forEach(p=>{
+      const r=pares.length===1?j:j[p];
+      if(r?.values){delete errores[p];datos[p]=r.values.map(x=>({t:Date.parse(x.datetime.replace(' ','T')+'Z')/1000,o:+x.open,h:+x.high,l:+x.low,c:+x.close})).reverse()}
+      else{errores[p]=r?.message||'Sin datos';delete datos[p]}
+    });
+    $('estado').dataset.error='';pinta();
+  }catch(e){$('estado').dataset.error='No se pudo actualizar: '+e.message}
+  finally{ocupado=false}
 }
-function conectar(){
-  ws=new WebSocket(URL_WS);
-  ws.onopen=()=>{$('estado').textContent='En línea';pedir()};
-  ws.onmessage=e=>{
-    const m=JSON.parse(e.data),id=m.req_id;
-    if(id===undefined||Math.floor(id/100)!==+$('gran').value)return;
-    const par=PARES[id%100];
-    if(m.error){errores[par]=m.error.message;delete datos[par]}
-    else if(m.candles){delete errores[par];datos[par]=m.candles.map(c=>({t:+c.epoch,o:+c.open,h:+c.high,l:+c.low,c:+c.close}))}
-    pinta();
-  };
-  ws.onclose=()=>{$('estado').textContent='Sin conexión. Reintentando…';setTimeout(conectar,5000)};
+function reiniciar(){
+  version++;ultimoPedido=0;
+  for(const p in datos)delete datos[p];
+  for(const p in errores)delete errores[p];
+  pinta();consumo();
 }
+function consumo(){
+  const g=+$('gran').value,h=PARES.length?800/(PARES.length*3600/g):0;
+  $('consumo').textContent=`${PARES.length} de 8 pares. El plan gratis alcanza para unas ${h.toFixed(1)} horas de actualización al día.`;
+}
+const nombre=s=>s;
 
 // Lógica de tu script: 1 = CALL, -1 = PUT, 0 = sin señal
 function senal(k,i){
@@ -107,14 +124,26 @@ function pinta(){
   <div class="ahora ${d.ahora>0?'G':'P'}">${d.cerrado?'<small>Mercado cerrado o sin velas nuevas</small>':d.ahora?`Señal ahora: ${d.ahora>0?'CALL ▲':'PUT ▼'}`:''}</div>
   </article>`).join('')+Object.entries(errores).map(([p,e])=>`<article><h2>${nombre(p)}</h2><small>No disponible: ${e.replace(/</g,'')}</small></article>`).join('');
 }
-$('gran').onchange=()=>{for(const p in datos)delete datos[p];pinta();pedir()};
+$('pares').innerHTML=TODOS.map(p=>`<label><input type="checkbox" value="${p}" ${PARES.includes(p)?'checked':''}> ${p}</label>`).join('');
+$('pares').onchange=e=>{
+  const sel=[...$('pares').querySelectorAll('input:checked')].map(x=>x.value);
+  if(sel.length>8){e.target.checked=false;return}
+  PARES=sel;guarda('td-pares',JSON.stringify(sel));consumo();
+  $('estado').dataset.error='Pulsa "Guardar clave y conectar" para aplicar los pares.';
+  pinta();
+};
+$('clave').value=clave;
+$('guardar').onclick=()=>{clave=$('clave').value.trim();guarda('td-clave',clave);$('estado').dataset.error='';reiniciar();pedir()};
+$('gran').onchange=()=>{reiniciar();pedir()};
 $('mg').onchange=$('tend').onchange=pinta;
 setInterval(()=>{
   const g=+$('gran').value;
-  if(Math.floor((Date.now()/1000-3)/g)>ultimoPedido)pedir();
-  if(ws.readyState===1)$('estado').textContent=`En línea. Próxima actualización en ${Math.ceil(g-(Date.now()/1000-3)%g)} s`;
+  if(!clave||document.hidden)return;
+  if(ciclo(g)>ultimoPedido&&!$('estado').dataset.error)pedir();
+  else if(ciclo(g)>ultimoPedido+1)pedir();
+  $('estado').textContent=$('estado').dataset.error||`En línea. Próxima actualización en ${Math.ceil(g-(Date.now()/1000-8)%g)} s`;
 },1000);
-conectar();
+consumo();pedir();
 </script>
 </body>
 </html>
